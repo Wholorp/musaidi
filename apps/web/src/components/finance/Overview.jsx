@@ -119,7 +119,10 @@ function Mini({ icon: Icon, color, label, value, note }) {
   return (
     <div className="rounded-2xl bg-white/[0.03] p-2.5 min-w-0">
       <div className="flex items-center gap-1 text-xs text-white/55"><Icon size={13} className={color} /> {label}</div>
-      <div className={`text-[15px] font-bold tabular mt-1 truncate ${color}`}>{money(value)}</div>
+      {/* الرقم كامل دايم: لو ما فيه مكان في عرض الجوال (ثلاث بطاقات جنب بعض) تنزل العملة سطر */}
+      <div className={`flex flex-wrap items-baseline gap-x-1 text-[15px] font-bold tabular mt-1 ${color}`}>
+        <span>{money(value).replace(/ ر\.س$/, '')}</span><span className="text-[11px] font-normal opacity-70">ر.س</span>
+      </div>
       <div className="text-xs leading-tight text-white/45 mt-0.5">{note}</div>
     </div>
   );

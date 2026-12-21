@@ -26,7 +26,8 @@ export default function TaskCard({ task, onToggle, onOpen, onDragStart, onDragEn
   const due = completed ? null : dueInfo(task.due_date);
   const [snoozing, setSnoozing] = useState(false);
   const checklist = parseJSON(task.checklist);
-  const labels = parseJSON(task.labels);
+  // a label saved in another shape (e.g. a plain string through the API) is skipped, not a crash
+  const labels = parseJSON(task.labels).filter((l) => typeof l?.name === 'string');
   const doneCount = checklist.filter((i) => i.done).length;
 
   return (
