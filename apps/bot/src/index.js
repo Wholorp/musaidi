@@ -1,3 +1,4 @@
+/* global window -- code passed to pupPage.evaluate runs in the browser */
 import { chmodSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { hostname } from 'node:os';
@@ -7,7 +8,7 @@ import qrcode from 'qrcode-terminal';
 import pkg from 'whatsapp-web.js';
 import { createBot } from './bot.js';
 import { createGenerator } from './claude.js';
-import { ROOT, loadConfig } from './config.js';
+import { HOME, loadConfig } from './config.js';
 import { createLogger } from './logger.js';
 import { createPanel } from './panel.js';
 import { createFeatures } from './features.js';
@@ -31,8 +32,8 @@ const MIME_TYPES = {
 const RECONNECT_ATTEMPTS = 5;
 const RECONNECT_BASE_MS = 30 * 1000;
 const READY_TIMEOUT_MS = 3 * 60 * 1000;
-const SOCKET_PATH = join(ROOT, 'data', 'bot.sock');
-const AUTH_PATH = join(ROOT, '.wwebjs_auth');
+const SOCKET_PATH = join(HOME, 'data', 'bot.sock');
+const AUTH_PATH = join(HOME, '.wwebjs_auth');
 const SESSION_PATH = join(AUTH_PATH, 'session');
 const CHROME_LOCKS = ['SingletonLock', 'SingletonSocket', 'SingletonCookie'];
 
@@ -46,9 +47,9 @@ try {
   process.exit(1);
 }
 
-const log = createLogger(join(ROOT, 'logs'), config.timeZone);
-const store = createStore(join(ROOT, 'data'), config);
-const personaPath = join(ROOT, 'persona.md');
+const log = createLogger(join(HOME, 'logs'), config.timeZone);
+const store = createStore(join(HOME, 'data'), config);
+const personaPath = join(HOME, 'persona.md');
 
 const client = new Client({
   authStrategy: new LocalAuth({ dataPath: AUTH_PATH }),
@@ -223,7 +224,7 @@ const site = { url: config.tasksApiUrl, token: config.tasksWebhookToken };
 // The database readers exist only when both TASKS_DB_PATH and TASKS_USER_ID are set.
 const tasksDb = config.tasksDbPath && config.tasksUserId !== null ? { path: config.tasksDbPath, userId: config.tasksUserId } : null;
 
-const features = createFeatures(join(ROOT, 'data', 'features.json'), config);
+const features = createFeatures(join(HOME, 'data', 'features.json'), config);
 const bot = createBot({
   features,
   config,
@@ -240,7 +241,7 @@ const bot = createBot({
   control: tasksSite ? createControlClient(site) : null,
   transcribe: config.voiceModel === 'off'
     ? null
-    : createTranscriber({ model: config.voiceModel, cacheDir: join(ROOT, 'data', 'voice-models'), timeoutMs: config.voiceTimeoutMs }),
+    : createTranscriber({ model: config.voiceModel, cacheDir: join(HOME, 'data', 'voice-models'), timeoutMs: config.voiceTimeoutMs }),
   loadPersona: () => readPersona(personaPath),
   log,
 });
@@ -321,10 +322,14 @@ client.on('qr', (qr) => {
   qrcode.generate(qr, { small: true });
 });
 
+// The latest pairing code, for the website's setup page. Cleared once WhatsApp is linked.
+let pairing = { code: null, at: null };
+
 client.on('code', (code) => {
   clearTimeout(readyWatchdog);
+  pairing = { code, at: new Date().toISOString() };
   // ينحفظ في ملف عشان يقرأه سكربت الربط، ويتجدد كل 3 دقايق لين يدخله صاحب الجوال
-  writeFileSync(join(ROOT, 'data', 'pairing-code.txt'), `${code}\n`);
+  writeFileSync(join(HOME, 'data', 'pairing-code.txt'), `${code}\n`);
   log.system('pairing_code', `رمز الربط: ${code} (واتساب > الأجهزة المرتبطة > ربط جهاز > الربط برقم الهاتف)`);
 });
 
@@ -352,7 +357,8 @@ function patchMediaSending() {
 
 client.on('ready', async () => {
   clearTimeout(readyWatchdog);
-  rmSync(join(ROOT, 'data', 'pairing-code.txt'), { force: true });
+  rmSync(join(HOME, 'data', 'pairing-code.txt'), { force: true });
+  pairing = { code: null, at: null };
   await patchMediaSending();
   connected = true;
   const wid = client.info.wid;
@@ -398,7 +404,7 @@ setInterval(() => {
 // Local control channel for `npm run ctl`, usable while running under pm2.
 rmSync(SOCKET_PATH, { force: true });
 // A line of JSON is a request from the bot page on the tasks site; anything else is a typed command.
-const panel = createPanel({ config, features, store, isConnected: wa.isConnected, command: bot.command, logDir: join(ROOT, 'logs'), personaPath });
+const panel = createPanel({ config, features, store, isConnected: wa.isConnected, command: bot.command, logDir: join(HOME, 'logs'), personaPath, pairing: () => pairing });
 const controlServer = net.createServer((socket) => {
   socket.setEncoding('utf8');
   let buffer = '';

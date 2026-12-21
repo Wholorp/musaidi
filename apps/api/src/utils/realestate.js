@@ -4,44 +4,7 @@ import db from '../models/db.js';
 import { addTransaction, toAmount, isDate } from './finance.js';
 import { localDate } from './time.js';
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS re_properties (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    name TEXT NOT NULL,
-    city TEXT,
-    created_at TEXT DEFAULT (datetime('now')),
-    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
-  );
-  CREATE TABLE IF NOT EXISTS re_units (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    property_id INTEGER NOT NULL,
-    label TEXT NOT NULL,
-    tenant_name TEXT,
-    tenant_phone TEXT,
-    rent REAL,
-    period_months INTEGER DEFAULT 12,
-    contract_start TEXT,
-    contract_end TEXT,
-    created_at TEXT DEFAULT (datetime('now')),
-    FOREIGN KEY(property_id) REFERENCES re_properties(id) ON DELETE CASCADE
-  );
-  CREATE TABLE IF NOT EXISTS re_payments (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    unit_id INTEGER NOT NULL,
-    due_date TEXT NOT NULL,
-    amount REAL NOT NULL,
-    paid_at TEXT NOT NULL,
-    transaction_id INTEGER,
-    created_at TEXT DEFAULT (datetime('now')),
-    UNIQUE(unit_id, due_date),
-    FOREIGN KEY(unit_id) REFERENCES re_units(id) ON DELETE CASCADE
-  );
-  CREATE INDEX IF NOT EXISTS idx_re_units_user ON re_units(user_id);
-  CREATE INDEX IF NOT EXISTS idx_re_pay_unit ON re_payments(unit_id, due_date);
-`);
+// الجداول في models/migrations/001_initial.sql
 
 export const PERIODS = [1, 3, 4, 6, 12];
 const DAY = 86400000;

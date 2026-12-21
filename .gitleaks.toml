@@ -1,0 +1,8 @@
+# Secret scanning for CI (gitleaks). Default rules, plus example values that are not secrets.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Placeholders in docs and tests"
+regexes = ['''sk-ant-…''', '''sk-ant-test-x+''', '''966500000\d{3}''']
+paths = ['''package-lock\.json''']

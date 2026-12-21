@@ -1,10 +1,14 @@
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-dotenv.config({ path: join(ROOT, '.env'), quiet: true });
+// BOT_HOME: where this instance keeps its session, data, logs, persona and notes. The website's
+// bot manager runs one instance per user, each with its own BOT_HOME and its settings in the
+// environment, so it never reads the shared .env.
+export const HOME = process.env.BOT_HOME ? resolve(process.env.BOT_HOME) : ROOT;
+if (!process.env.BOT_HOME) dotenv.config({ path: join(ROOT, '.env'), quiet: true });
 
 function intEnv(name, fallback) {
   const raw = process.env[name];
@@ -39,7 +43,7 @@ export function loadConfig() {
     ownerAbout: process.env.OWNER_ABOUT || '',
     // Standing rules for Claude that only this owner needs, such as how to count their money.
     // Optional: see owner-notes.example.md.
-    ownerNotesPath: join(ROOT, 'owner-notes.md'),
+    ownerNotesPath: join(HOME, 'owner-notes.md'),
     // "on" where the tasks site has the real-estate section (rents, units, tenants).
     realEstate: process.env.REAL_ESTATE === 'on',
     tasksApiUrl: process.env.TASKS_API_URL || 'http://127.0.0.1:5055',

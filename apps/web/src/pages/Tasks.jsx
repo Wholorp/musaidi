@@ -1,7 +1,7 @@
 // كل المهام في لوحة واحدة - فلتر بالنوع + 3 أعمدة مرتبة بالموعد + drag/drop + inline add
 import { useState } from 'react';
 import { useToast } from '../contexts/ToastContext.jsx';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence } from 'framer-motion';
 import { Plus, Download, Upload, X } from 'lucide-react';
 import useTasks from '../hooks/useTasks.js';
 import TaskCard from '../components/TaskCard.jsx';

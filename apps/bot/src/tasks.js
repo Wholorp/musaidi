@@ -9,7 +9,6 @@ async function openReadOnly(path) {
 // Creates tasks on the tasks site through its existing token webhook.
 export function createTaskClient({ url, token }) {
   return async function createTask(task, requester) {
-    // الموقع يستقبل المهمة جاهزة. لو ما فيه webhook المهام، نجرب الطريق القديم عبر الإيميل.
     const direct = await fetch(`${url}/api/tasks/webhook`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -21,27 +20,8 @@ export function createTaskClient({ url, token }) {
       }),
       signal: AbortSignal.timeout(30_000),
     });
-    if (direct.status !== 404) {
-      const result = await direct.json().catch(() => ({}));
-      if (!direct.ok || !result.taskId) throw new Error(`tasks api ${direct.status}`);
-      return result.taskId;
-    }
-    const body = [task.description, `الطلب من: ${requester}`, task.dueDate ? `الموعد: ${task.dueDate}` : null]
-      .filter(Boolean).join('\n');
-    const response = await fetch(`${url}/api/gmail/webhook`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        token,
-        subject: task.title,
-        from: 'whatsapp-bot',
-        body,
-        messageId: `whatsapp-${Date.now()}`,
-      }),
-      signal: AbortSignal.timeout(90_000),
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok || !result.taskId) throw new Error(`tasks api ${response.status} ${result.skipped ?? ''}`);
+    const result = await direct.json().catch(() => ({}));
+    if (!direct.ok || !result.taskId) throw new Error(`tasks api ${direct.status}`);
     return result.taskId;
   };
 }

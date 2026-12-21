@@ -1,7 +1,7 @@
 // نظام إشعارات خفيف + رسائل تشجيع دوّارة
 import { createContext, useContext, useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { CheckCircle2, Flame, Trophy, Sparkles, X } from 'lucide-react';
+import { CheckCircle2, Sparkles, X } from 'lucide-react';
 
 const ToastCtx = createContext(null);
 

@@ -9,7 +9,12 @@ const pad = (n) => String(n).padStart(2, '0');
 const round = (n) => Math.round(n * 100) / 100;
 
 export const isMonth = (m) => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(m || ''));
-export const isDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`));
+// يوم موجود فعلاً: 2025-02-30 مرفوض (Date.parse كان يقلبه لمارس)
+export const isDate = (d) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(d || ''))) return false;
+  const t = Date.parse(`${d}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === d;
+};
 export const toAmount = (v) => {
   const n = Number(v);
   return Number.isFinite(n) && n > 0 ? round(n) : null;
@@ -472,3 +477,102 @@ export function forecast(userId, months = 6, now = new Date()) {
   return { start_balance: availableBalance(accounts), months: rows, debts: debtPayoff(userId, now) };
 }
 
+
+/* ── تعديلات يستخدمها الموقع (routes/finance.js) وبوت الواتساب (routes/control.js) بنفس القواعد ── */
+// كل دالة ترجع { error, status } أو النتيجة، والمسار يحوّلها لرد.
+const PLAN_KINDS = ['income', 'expense', 'saving'];
+const text = (v, max) => String(v ?? '').trim().slice(0, max);
+const ownsGoal = (userId, goalId) => !goalId || db.prepare('SELECT 1 FROM fin_goals WHERE id = ? AND user_id = ?').get(goalId, userId);
+
+// تعديل عملية. نوعها (دخل/مصروف) ينعدل بس لو ما هي مربوطة ببند في الخطة.
+export function updateTransaction(tx, changes = {}) {
+  const has = (k) => Object.hasOwn(changes, k);
+  const amount = has('amount') ? toAmount(changes.amount) : tx.amount;
+  const date = has('date') ? changes.date : tx.date;
+  const title = has('title') ? text(changes.title, 120) : tx.title;
+  if (amount === null || !isDate(date) || !title) return { error: 'بيانات غير صالحة', status: 400 };
+  const category = has('category') ? (text(changes.category, 40) || null) : tx.category;
+  const kind = has('kind') && !tx.recurring_id && ['income', 'expense'].includes(changes.kind) ? changes.kind : tx.kind;
+  db.prepare('UPDATE fin_transactions SET kind = ?, amount = ?, date = ?, title = ?, category = ? WHERE id = ?')
+    .run(kind, amount, date, title, category, tx.id);
+  return { id: tx.id, title, amount };
+}
+
+// يقرأ بند خطة من الطلب، فوق البند الموجود لو هو تعديل
+export function readPlanItem(body = {}, existing = {}) {
+  const b = { ...existing, ...body };
+  const kind = b.kind;
+  const amount = toAmount(b.amount);
+  const title = text(b.title, 120);
+  const day = blank(b.day) ? null : Number(b.day);
+  const once = b.once_date || null;
+  if (!PLAN_KINDS.includes(kind) || !title || amount === null) return { error: 'بيانات غير صالحة: يلزم النوع والعنوان والمبلغ', status: 400 };
+  if (day !== null && !(Number.isInteger(day) && day >= 1 && day <= 31)) return { error: 'اليوم بين 1 و31', status: 400 };
+  if (once && !isDate(once)) return { error: 'التاريخ غير صالح', status: 400 };
+  return {
+    kind, amount, title, once_date: once, day: once ? null : day,
+    category: kind === 'saving' ? null : (text(b.category, 40) || null),
+    goal_id: kind === 'saving' && b.goal_id ? Number(b.goal_id) : null,
+    // دخل آخر الشهر الذي يُحسب في ميزانية الشهر الجاي
+    // (البند لمرة وحدة له تاريخه، فما ينطبق عليه)
+    next_month: kind === 'income' && !once && b.next_month ? 1 : 0,
+  };
+}
+
+export function addPlanItem(userId, body = {}) {
+  const item = readPlanItem(body);
+  if (item.error) return item;
+  if (!ownsGoal(userId, item.goal_id)) return { error: 'الهدف غير موجود', status: 400 };
+  const chosen = isMonth(body.start_month) ? body.start_month : localMonth();
+  // دخل آخر الشهر يُصرف على الشهر اللي بعده، فاللي نزل الشهر الماضي هو دخل هالشهر.
+  // نبدأه من الشهر الماضي عشان أول شهر ما يطلع بدون دخل.
+  const start = item.next_month && !item.once_date ? previousMonth(chosen) : chosen;
+  const info = db.prepare(`
+    INSERT INTO fin_recurring (user_id, kind, title, amount, category, day, once_date, goal_id, start_month, next_month)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(userId, item.kind, item.title, item.amount, item.category, item.day, item.once_date, item.goal_id, start, item.next_month);
+  return { id: Number(info.lastInsertRowid), title: item.title, amount: item.amount };
+}
+
+export function updatePlanItem(userId, existing, changes = {}) {
+  const item = readPlanItem(changes, existing);
+  if (item.error) return item;
+  if (!ownsGoal(userId, item.goal_id)) return { error: 'الهدف غير موجود', status: 400 };
+  db.prepare(`
+    UPDATE fin_recurring SET kind = ?, title = ?, amount = ?, category = ?, day = ?, once_date = ?, goal_id = ?, next_month = ? WHERE id = ?
+  `).run(item.kind, item.title, item.amount, item.category, item.day, item.once_date, item.goal_id, item.next_month, existing.id);
+  return { id: existing.id, title: item.title, amount: item.amount };
+}
+
+// ميزانية فئة. مبلغ فاضي أو صفر يشيلها.
+export function setBudget(userId, categoryInput, amountInput) {
+  const category = text(categoryInput, 40);
+  if (!category) return { error: 'الفئة مطلوبة', status: 400 };
+  const clear = blank(amountInput) || Number(amountInput) === 0;
+  const amount = clear ? null : toAmount(amountInput);
+  if (!clear && amount === null) return { error: 'المبلغ غير صالح', status: 400 };
+  if (amount === null) db.prepare('DELETE FROM fin_budgets WHERE user_id = ? AND category = ?').run(userId, category);
+  else db.prepare(`
+    INSERT INTO fin_budgets (user_id, category, amount) VALUES (?, ?, ?)
+    ON CONFLICT(user_id, category) DO UPDATE SET amount = excluded.amount
+  `).run(userId, category, amount);
+  return { category, amount };
+}
+
+export function addGoal(userId, body = {}) {
+  const title = text(body.title, 120);
+  const target = body.target ? toAmount(body.target) : null;
+  const targetDate = body.target_date || null;
+  if (!title || (body.target && target === null) || (targetDate && !isDate(targetDate))) return { error: 'بيانات غير صالحة', status: 400 };
+  const info = db.prepare('INSERT INTO fin_goals (user_id, title, target, target_date) VALUES (?, ?, ?, ?)').run(userId, title, target, targetDate);
+  return { id: Number(info.lastInsertRowid), title };
+}
+
+// إيداع بمبلغ موجب، وسحب بمبلغ سالب لا يتجاوز الرصيد. goal من goalsFor (فيه saved).
+export function moveGoal(goal, amountInput, date) {
+  const raw = Number(amountInput);
+  if (!Number.isFinite(raw) || raw === 0 || !isDate(date)) return { error: 'بيانات غير صالحة', status: 400 };
+  if (raw < 0 && -raw > goal.saved + 0.001) return { error: `الرصيد ${goal.saved} فقط`, status: 400 };
+  db.prepare('INSERT INTO fin_goal_moves (goal_id, amount, date) VALUES (?, ?, ?)').run(goal.id, round(raw), date);
+  return { id: goal.id, title: goal.title, saved: round(goal.saved + raw) };
+}

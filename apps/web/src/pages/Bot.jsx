@@ -8,6 +8,7 @@ import api from '../utils/api.js';
 import { useToast } from '../contexts/ToastContext.jsx';
 import { errorText } from '../utils/finance.js';
 import PageHeader, { PrimaryAction, SecondaryAction } from '../components/ui/PageHeader.jsx';
+import BotSetup, { BotControls, useBotSetup } from '../components/bot/BotSetup.jsx';
 
 const REASONS = {
   replied: 'رد', handoff: 'حوّلها لك', handoff_no_neutral_reply: 'حوّلها لك بدون رد', ignored: 'متجاهل', owner_takeover: 'أنت ترد عليه',
@@ -33,6 +34,7 @@ export default function BotPage() {
   const [error, setError] = useState(null);
   const [notLinked, setNotLinked] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [setup, setSetup, reloadSetup] = useBotSetup();
 
   const load = useCallback(async () => {
     try {
@@ -53,6 +55,11 @@ export default function BotPage() {
     return () => clearInterval(timer);
   }, [load]);
 
+  // أول ما ينربط الواتساب من خطوات التفعيل، نجيب صفحة السكرتير العادية
+  useEffect(() => {
+    if (setup?.connected) { setNotLinked(false); load(); }
+  }, [setup?.connected, load]);
+
   // يرجع true لو نجح
   const act = async (fn, done) => {
     setBusy(true);
@@ -69,7 +76,18 @@ export default function BotPage() {
     }
   };
 
-  if (notLinked) return <WaitingForLink />;
+  // الموقع يشغّل البوت بنفسه: خطوات التفعيل لين ينربط الواتساب
+  // بوت يشغّله الموقع (له رقم محفوظ) وما هو متصل: نرجع لخطوات التشغيل بدل رسالة الخطأ
+  const managed = setup?.hosting && Boolean(setup.phone);
+  if (setup?.hosting && !setup.connected && (notLinked || managed)) {
+    return (
+      <div className="max-w-6xl mx-auto space-y-6">
+        <PageHeader icon={Bot} title="السكرتير" subtitle="فعّله من هنا بثلاث خطوات، وبعدها يرد على الناس في الواتساب وأنت مشغول." />
+        <BotSetup setup={setup} setSetup={setSetup} reload={reloadSetup} onLinked={reloadSetup} />
+      </div>
+    );
+  }
+  if (notLinked && !setup?.connected) return <WaitingForLink setup={setup} />;
 
   if (error && !status) {
     return (
@@ -124,6 +142,7 @@ export default function BotPage() {
       )}
 
       <Features />
+      {managed && <BotControls setup={setup} setSetup={setSetup} />}
 
       <div className="grid lg:grid-cols-5 gap-4">
         <section className="lg:col-span-3 glass rounded-2xl p-4">
@@ -175,22 +194,14 @@ export default function BotPage() {
 }
 
 // قبل ربط الواتساب: وش الخطوة الجاية
-function WaitingForLink() {
+function WaitingForLink({ setup }) {
   return (
     <div className="max-w-xl mx-auto space-y-5 pt-2">
       <PageHeader icon={Bot} title="السكرتير" />
       <section className="glass rounded-2xl p-6 text-center">
         <div className="mx-auto w-16 h-16 rounded-2xl bg-brand/15 text-brand-300 flex items-center justify-center"><QrCode size={30} /></div>
         <h2 className="text-xl font-bold mt-4">باقي ربط الواتساب</h2>
-        <p className="text-white/60 mt-2 leading-relaxed">شغّل البوت على خادمك واربطه بحسابك (apps/api/scripts/link-bot.js)، وبعدها تتحكم فيه من هنا.</p>
-      </section>
-      <section className="glass rounded-2xl p-5">
-        <h3 className="font-semibold mb-3">كيف تمسح الرمز لما يجيك</h3>
-        <ol className="space-y-2.5 text-[15px] text-white/75 list-decimal pr-5 leading-relaxed">
-          <li>افتح واتساب في جوالك.</li>
-          <li>اضغط النقاط الثلاث فوق ⋮ ثم «الأجهزة المرتبطة».</li>
-          <li>اضغط «ربط جهاز» ووجّه الكاميرا على الرمز.</li>
-        </ol>
+        <p className="text-white/60 mt-2 leading-relaxed">{setup?.hostingReason === 'not_allowed' ? 'تشغيل البوت من الموقع مو متاح لحسابك. كلّم مدير الخادم.' : 'تشغيل البوت من الموقع مقفل على هالخادم. مدير الخادم يفعّله بـ BOT_HOSTING=on، أو يربط بوتك يدوياً بـ apps/api/scripts/link-bot.js.'}</p>
       </section>
     </div>
   );

@@ -27,12 +27,11 @@ test('the new site gets the task ready-made, with its due date', async () => {
   } finally { stub.restore(); }
 });
 
-test('an older site without the direct webhook falls back to the email webhook', async () => {
-  const stub = stubFetch([[404, {}], [200, { taskId: 9 }]]);
+test('a site error is thrown, not read as success', async () => {
+  const stub = stubFetch([[404, {}]]);
   try {
-    const id = await createTaskClient({ url: 'http://site', token: 't' })({ title: 'مهمة' }, '966500000001');
-    assert.equal(id, 9);
-    assert.equal(stub.calls[1].url, 'http://site/api/gmail/webhook');
+    await assert.rejects(createTaskClient({ url: 'http://site', token: 't' })({ title: 'مهمة' }, '966500000001'), /tasks api 404/);
+    assert.equal(stub.calls.length, 1);
   } finally { stub.restore(); }
 });
 
