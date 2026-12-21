@@ -18,6 +18,11 @@ export default [
     },
   },
   {
+    // node scripts that also run code inside the page (puppeteer)
+    files: ['scripts/**/*.mjs'],
+    languageOptions: { ecmaVersion: 2024, sourceType: 'module', globals: { ...globals.node, ...globals.browser } },
+  },
+  {
     files: ['apps/bot/**/*.cjs'],
     languageOptions: { sourceType: 'commonjs', globals: { ...globals.node } },
   },

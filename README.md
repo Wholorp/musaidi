@@ -4,6 +4,49 @@
 
 A personal assistant in Arabic: tasks, money and rent tracking on the web, plus a WhatsApp secretary bot that answers people for you and records things on request.
 
+<p align="center">
+  <img src="docs/screenshots/home.png" alt="Home: today's tasks, what's left this month and late rent" width="900">
+</p>
+
+## Screenshots
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/tasks.png" alt="Tasks board"></td>
+    <td><img src="docs/screenshots/calendar.png" alt="Tasks calendar"></td>
+  </tr>
+  <tr>
+    <td align="center">Tasks · board</td>
+    <td align="center">Tasks · calendar</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/money.png" alt="Money: this month's summary"></td>
+    <td><img src="docs/screenshots/plan.png" alt="Money: the monthly plan"></td>
+  </tr>
+  <tr>
+    <td align="center">Money · this month</td>
+    <td align="center">Money · plan</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/rent.png" alt="Rent: late and upcoming payments"></td>
+    <td><img src="docs/screenshots/notes.png" alt="Notes"></td>
+  </tr>
+  <tr>
+    <td align="center">Rent</td>
+    <td align="center">Notes</td>
+  </tr>
+</table>
+
+On the phone:
+
+<p align="center">
+  <img src="docs/screenshots/mobile-home.png" alt="Home on a phone" width="260">
+  <img src="docs/screenshots/mobile-tasks.png" alt="Tasks on a phone" width="260">
+  <img src="docs/screenshots/mobile-money.png" alt="Money on a phone" width="260">
+</p>
+
+All names and numbers in the screenshots are made up (see *Demo data* below).
+
 ## What's inside
 
 | Folder | What it is |
@@ -68,6 +111,15 @@ npm test        # bot and API tests (node:test)
 npm run build   # web app
 npm run check   # all three
 ```
+
+### Demo data and screenshots
+
+```bash
+(cd apps/api && node --env-file=.env scripts/seed-demo.js)   # login: demo@example.com / demo-pass-123
+node scripts/screenshots.mjs                                 # with dev:api and dev:web running
+```
+
+The seed script replaces the demo account each time, with dates around today. The screenshot script saves to `docs/screenshots/`.
 
 The database schema lives in numbered files in `apps/api/src/models/migrations`. They run in order on start, and `PRAGMA user_version` records the last one applied. To change the schema, add the next file, for example `002_add_task_color.sql`. Never edit a migration that has already shipped.
 
