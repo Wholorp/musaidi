@@ -1,0 +1,13 @@
+{
+  "name": "musaidi",
+  "private": true,
+  "description": "Personal assistant: tasks, money and rent tracking on the web, plus a WhatsApp secretary bot.",
+  "workspaces": ["apps/api", "apps/web", "apps/bot"],
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "dev:api": "npm run dev -w apps/api",
+    "dev:web": "npm run dev -w apps/web",
+    "build": "npm run build -w apps/web",
+    "test": "npm test -w apps/bot --if-present && npm test -w apps/api --if-present"
+  }
+}
