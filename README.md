@@ -115,7 +115,7 @@ You need no programming experience. Install [Claude Code](https://claude.com/cla
 2. انسخ المشروع لمجلد اسمه musaidi داخل مجلد Documents.
 3. داخل المجلد شغّل: npm install ثم npm run setup
 4. شغّل npm run dev وخلّه شغال، وافتح لي http://localhost:5175
-5. قل لي أسوي حساب من صفحة التسجيل بنفسي. لا تسوي الحساب عني، ولا تطلب مني كلمة المرور.
+5. قل لي أسوي حساب من صفحة التسجيل بنفسي، وإن الموقع بيسألني بعدها كم سؤال ترحيبي. لا تسوي الحساب عني، ولا تطلب مني كلمة المرور.
 6. لو أبي السكرتير (بوت الواتساب): غيّر BOT_HOSTING=off إلى BOT_HOSTING=on في الملف apps/api/.env، وأعد تشغيل npm run dev، وقل لي أفتح صفحة «السكرتير» وأكمل الخطوات. مفتاح Claude أكتبه أنا في الصفحة، فلا تطلبه مني في المحادثة. وقبلها نبّهني إن واتساب ممكن يحظر الرقم.
 7. في الأخير قل لي كيف أشغّله مرة ثانية بعد ما أطفي الجهاز.
 
@@ -132,7 +132,7 @@ I have no programming experience: explain each step simply, and ask me before an
 2. Clone the project into a folder called musaidi inside my Documents folder.
 3. In that folder run: npm install, then npm run setup
 4. Run npm run dev, keep it running, and open http://localhost:5175 for me.
-5. Tell me to create an account on the sign-up page myself. Don't create it for me, and never ask for my password.
+5. Tell me to create an account on the sign-up page myself, and that the site then asks a few welcome questions. Don't create it for me, and never ask for my password.
 6. If I want the WhatsApp secretary: change BOT_HOSTING=off to BOT_HOSTING=on in apps/api/.env, restart npm run dev, and tell me to open the "Secretary" page and follow its steps. I will type my Claude key on that page myself, so never ask me for it in the chat. Before that, warn me that WhatsApp may ban the number.
 7. At the end, tell me how to start it again after I restart my computer.
 
