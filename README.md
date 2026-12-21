@@ -130,3 +130,7 @@ CI (`.github/workflows/ci.yml`) runs lint, tests and the build on every push and
 - Never commit `.env` files, the bot's `data/` and `.wwebjs_auth/` folders, or any database file. The root `.gitignore` covers them.
 - The bot's webhook token can edit and delete everything for that user. Keep it secret and rotate it if it leaks.
 - Set `SECRET_KEY` before users save Claude keys. Changing `SECRET_KEY` (or `JWT_SECRET` while `SECRET_KEY` is unset) makes the saved keys unreadable, and users have to enter them again.
+
+## License
+
+[MIT](LICENSE)
