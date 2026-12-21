@@ -12,7 +12,7 @@ export default {
         'brand-gradient-r': 'linear-gradient(90deg, rgb(var(--b-200)) 0%, rgb(var(--b-400)) 50%, rgb(var(--b-accent)) 100%)'
       },
       colors: {
-        // نظام رمادي محايد (Codent dark)
+        // نظام رمادي محايد
         ink: {
           950: '#050505',
           900: '#0a0a0a',
