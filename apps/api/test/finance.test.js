@@ -299,22 +299,29 @@ describe('unlinked transactions covering plan items', () => {
     assert.equal(plan.find((p) => p.id === tiny).done, null);
   });
 
-  test('CURRENT BEHAVIOUR: undo does nothing for an item covered by an unlinked transaction', () => {
+  test('undo on an item covered by the user\'s own transaction says which one, and keeps it', () => {
     const u = newUser();
     const bill = addPlan(u.id, { kind: 'expense', title: 'فاتورة الكهرباء', amount: 300, day: 15 });
     fin.addTransaction(u.id, { kind: 'expense', title: 'الكهرباء', amount: 300, date: '2025-03-14' });
-    assert.deepEqual(fin.undoPlanItem(u.id, bill, '2025-03'), { ok: true });
-    assert.equal(fin.planFor(u.id, '2025-03').find((p) => p.id === bill).done.matched, true, 'still shows as done');
+    const res = fin.undoPlanItem(u.id, bill, '2025-03');
+    assert.equal(res.status, 409);
+    assert.match(res.error, /الكهرباء.*2025-03-14/);
     assert.equal(txs(u.id).length, 1, 'the transaction is kept');
   });
 
-  test('CURRENT BEHAVIOUR: completing an item already covered by an unlinked transaction double-counts it', () => {
+  test('completing an item already covered by the user\'s transaction links that transaction instead of adding another', () => {
     const u = newUser();
     const bill = addPlan(u.id, { kind: 'expense', title: 'فاتورة الكهرباء', amount: 300, day: 15 });
-    fin.addTransaction(u.id, { kind: 'expense', title: 'الكهرباء', amount: 300, date: '2025-03-14' });
-    assert.deepEqual(fin.completePlanItem(u.id, bill, { month: '2025-03', date: '2025-03-15' }), { ok: true }, 'no 409 for a matched item');
-    const b = fin.monthSummary(u.id, '2025-03').budget;
-    assert.equal(b.expenses.total, 600);
+    const tx = fin.addTransaction(u.id, { kind: 'expense', title: 'الكهرباء', amount: 300, date: '2025-03-14' });
+    assert.deepEqual(fin.completePlanItem(u.id, bill, { month: '2025-03', date: '2025-03-15' }), { ok: true, linked: tx.id });
+    assert.equal(txs(u.id).length, 1);
+    assert.equal(fin.monthSummary(u.id, '2025-03').budget.expenses.total, 300);
+    const done = fin.planFor(u.id, '2025-03').find((p) => p.id === bill).done;
+    assert.deepEqual(done.txIds, [tx.id]);
+    assert.equal(done.matched, undefined, 'now linked, not just matched');
+    // once linked, undo removes it like any recorded plan item
+    assert.deepEqual(fin.undoPlanItem(u.id, bill, '2025-03'), { ok: true });
+    assert.equal(txs(u.id).length, 0);
   });
 });
 
@@ -453,19 +460,19 @@ describe('debts, payments and installments', () => {
     assert.equal(fin.planFor(u.id, '2025-08').length, 0);
   });
 
-  test('CURRENT BEHAVIOUR: re-setting the installment in a month that is already paid deletes the paid item and double-counts that month', () => {
+  test('re-setting the installment in a month already paid keeps that month and changes from the next one', () => {
     const u = newUser();
     const { id } = fin.addDebt(u.id, { person: 'بدر', direction: 'borrowed', amount: 3000, date: '2025-04-01', installment_amount: 1000, installment_day: 5, installment_start: '2025-04' });
     const first = db.prepare('SELECT id FROM fin_recurring WHERE debt_id = ?').get(id).id;
     fin.completePlanItem(u.id, first, { month: '2025-04', date: '2025-04-05' });
     fin.setInstallment(u.id, id, { amount: 800, day: 5, start_month: '2025-04' });
 
-    assert.equal(db.prepare('SELECT 1 FROM fin_recurring WHERE id = ?').get(first), undefined, 'the paid item is deleted');
+    assert.equal(db.prepare('SELECT end_month FROM fin_recurring WHERE id = ?').get(first).end_month, '2025-04', 'the paid item ends in April');
     const april = fin.planFor(u.id, '2025-04');
-    assert.deepEqual(april.map((p) => [p.amount, p.done]), [[800, null]], 'April shows a new unpaid installment');
-    const b = fin.monthSummary(u.id, '2025-04').budget;
-    assert.equal(b.expenses.total, 1800, 'the old 1000 payment becomes an extra expense, plus the new pending 800');
-    assert.equal(fin.debtsFor(u.id)[0].remaining, 2000, 'the payment itself is still on the debt');
+    assert.deepEqual(april.map((p) => [p.id, p.amount, Boolean(p.done)]), [[first, 1000, true]], 'April keeps its paid installment');
+    assert.equal(fin.monthSummary(u.id, '2025-04').budget.expenses.total, 1000);
+    assert.deepEqual(fin.planFor(u.id, '2025-05').map((p) => [p.amount, p.done]), [[800, null]], 'the new amount starts in May');
+    assert.equal(fin.debtsFor(u.id)[0].remaining, 2000);
   });
 });
 

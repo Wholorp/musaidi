@@ -129,6 +129,11 @@ export function debtsFor(userId, { open } = {}) {
   }));
 }
 
+export function nextMonth(month) {
+  const d = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 1));
+  return d.toISOString().slice(0, 7);
+}
+
 export function previousMonth(month) {
   const d = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7) - 2, 1));
   return d.toISOString().slice(0, 7);
@@ -161,15 +166,26 @@ export function setInstallment(userId, debtId, { amount, day, start_month: start
   const value = blank(amount) ? null : toAmount(amount);
   const dayNum = blank(day) ? null : Number(day);
 
-  for (const item of db.prepare('SELECT * FROM fin_recurring WHERE debt_id = ? AND end_month IS NULL').all(debt.id)) stopPlanItem(item, month);
-  if (value === null) return { ok: true };
+  // الشهر اللي انسدد قسطه يبقى على القسط القديم، والتغيير يبدأ من الشهر اللي بعده.
+  // (لو انحذف البند المدفوع، الدفعة تصير مصروف زايد وينضاف قسط جديد غير مدفوع لنفس الشهر)
+  const paidIn = db.prepare('SELECT 1 FROM fin_debt_payments WHERE debt_id = ? AND recurring_id = ? AND period = ?');
+  const current = db.prepare('SELECT * FROM fin_recurring WHERE debt_id = ? AND end_month IS NULL').all(debt.id);
+  const from = current.some((item) => paidIn.get(debt.id, item.id, month)) ? nextMonth(month) : month;
+  return db.transaction(() => {
+    for (const item of current) stopPlanItem(item, from);
+    if (value === null) return { ok: true };
+    insertInstallment(userId, debt, value, dayNum, from);
+    return { ok: true };
+  })();
+}
+
+function insertInstallment(userId, debt, value, dayNum, month) {
   const borrowed = debt.direction === 'borrowed';
   db.prepare(`
     INSERT INTO fin_recurring (user_id, kind, title, amount, category, day, start_month, debt_id)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `).run(userId, borrowed ? 'expense' : 'income', borrowed ? `قسط ${debt.person}` : `سداد ${debt.person}`, value,
     borrowed ? 'أقساط' : null, dayNum, month, debt.id);
-  return { ok: true };
 }
 
 export function goalsFor(userId) {
@@ -328,11 +344,21 @@ function completeInstallment(userId, item, { month, amount, date }) {
   return { ok: true, remaining: round(debt.remaining - value) };
 }
 
+// العملية غير المربوطة اللي planFor يحسبها مغطّية للبند في هالشهر، أو null
+function coveringTransaction(userId, item, month) {
+  const done = planFor(userId, month).find((p) => p.id === item.id)?.done;
+  if (!done?.matched) return null;
+  return db.prepare('SELECT id, title, date FROM fin_transactions WHERE id = ? AND user_id = ?').get(done.txIds[0], userId) || null;
+}
+
 // يلغي تسجيل بند لشهر: عملياته وحركات ادخاره ودفعات سلفته
 export function undoPlanItem(userId, itemId, month) {
   const item = db.prepare('SELECT * FROM fin_recurring WHERE id = ? AND user_id = ?').get(itemId, userId);
   if (!item) return { error: 'غير موجود', status: 404 };
-  db.prepare('DELETE FROM fin_transactions WHERE user_id = ? AND recurring_id = ? AND period = ?').run(userId, item.id, month);
+  const removed = db.prepare('DELETE FROM fin_transactions WHERE user_id = ? AND recurring_id = ? AND period = ?').run(userId, item.id, month).changes;
+  // البند مغطّى بعملية سجلها المستخدم بنفسه: ما نحذف عمليته، نقول له وش اللي مغطّيه
+  const covered = !removed && !item.debt_id && item.kind !== 'saving' && coveringTransaction(userId, item, month);
+  if (covered) return { error: `هالبند محسوب من عملية «${covered.title}» بتاريخ ${covered.date}. احذفها أو عدّلها من العمليات.`, status: 409 };
   db.prepare(`
     DELETE FROM fin_goal_moves WHERE recurring_id = ? AND period = ?
       AND goal_id IN (SELECT id FROM fin_goals WHERE user_id = ?)
@@ -357,6 +383,12 @@ export function completePlanItem(userId, itemId, { month, amount, date }) {
   if (item.debt_id) return db.transaction(() => completeInstallment(userId, item, { month, amount, date }))();
   const value = amount === undefined || amount === null ? item.amount : toAmount(amount);
   if (value === null) return { error: 'المبلغ غير صالح', status: 400 };
+  // عملية سجلها المستخدم تغطي البند: نربطها بالبند بدل ما نضيف عملية ثانية بنفس المبلغ
+  const covered = item.kind !== 'saving' && coveringTransaction(userId, item, month);
+  if (covered) {
+    db.prepare('UPDATE fin_transactions SET recurring_id = ?, period = ? WHERE id = ?').run(item.id, month, covered.id);
+    return { ok: true, linked: covered.id };
+  }
   if (item.kind === 'saving') {
     if (!item.goal_id) return { error: 'اربط بند الادخار بهدف أولاً', status: 400 };
     db.prepare('INSERT INTO fin_goal_moves (goal_id, amount, date, recurring_id, period) VALUES (?, ?, ?, ?, ?)')
@@ -431,7 +463,6 @@ export function syncDebtClosed(debtId, date) {
   if (!settled && d.closed_at) db.prepare('UPDATE fin_debts SET closed_at = NULL WHERE id = ?').run(debtId);
 }
 
-const nextMonth = (month) => new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 1)).toISOString().slice(0, 7);
 
 // متى تخلص كل سلفة: بالقسط الشهري من أول شهر ما انسدد قسطه، أو بموعدها إذا ما لها قسط.
 export function debtPayoff(userId, now = new Date()) {
