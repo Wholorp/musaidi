@@ -1,0 +1,26 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-*
+*.db
+*.log
+logs/
+.DS_Store
+*.bak*
+*.sock
+# WhatsApp session and the bot's runtime state
+apps/bot/.wwebjs_auth/
+apps/bot/.wwebjs_cache/
+apps/bot/data/
+apps/bot/persona.md
+apps/bot/owner-notes.md
+# signing and mobile builds never belong here
+*.jks
+*.keystore
+*.apk
+*.aab
+google-services.json
+*service-account*.json

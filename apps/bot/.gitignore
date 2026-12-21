@@ -1,0 +1,9 @@
+node_modules/
+.env
+.wwebjs_auth/
+.wwebjs_cache/
+data/
+logs/
+# Each owner writes their own from the .example.md files.
+persona.md
+owner-notes.md
