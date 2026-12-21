@@ -114,12 +114,13 @@ describe('rentDues / rentsDueOn / realEstateOverview with a fixed today', () => 
     assert.equal(dues[1].property, 'برج');
   });
 
-  test('CURRENT BEHAVIOUR: dues older than `back` days (default 365) are not reported at all', () => {
+  test('dues are reported from the contract start, however old (back limits only when asked)', () => {
     const u = newUser();
     const p = property(u.id);
     unit(u.id, p, { rent: 1000, period_months: 12, contract_start: '2023-01-01' });
     const dues = re.rentDues(u.id, { today: '2025-03-01' });
-    assert.deepEqual(dues.map((d) => [d.due_date, d.late_days]), [['2025-01-01', 59]], 'the unpaid 2023 and 2024 dues are invisible');
+    assert.deepEqual(dues.map((d) => [d.due_date, d.late_days]), [['2023-01-01', 790], ['2024-01-01', 425], ['2025-01-01', 59]]);
+    assert.deepEqual(re.rentDues(u.id, { today: '2025-03-01', back: 365 }).map((d) => d.due_date), ['2025-01-01']);
   });
 
   test('rentsDueOn reminds today, tomorrow, and when late 1 day, 3 days and every 7 days', () => {
@@ -186,10 +187,13 @@ describe('payRent / undoRentPayment', () => {
     assert.deepEqual(re.payRent(u.id, noRent, { due_date: '2025-01-01' }), { error: 'المبلغ غير صالح', status: 400 });
   });
 
-  test('CURRENT BEHAVIOUR: any date is accepted as due_date, even one that is not a due date of the unit', () => {
+  test('the due date must be one of the unit\'s due dates; the error names the nearest ones', () => {
     const u = newUser();
     const id = unit(u.id, property(u.id), { rent: 1000, period_months: 12, contract_start: '2025-01-01' });
-    assert.deepEqual(re.payRent(u.id, id, { due_date: '2025-06-17', date: '2025-06-17' }), { ok: true });
+    const res = re.payRent(u.id, id, { due_date: '2025-06-17', date: '2025-06-17' });
+    assert.equal(res.status, 400);
+    assert.match(res.error, /2026-01-01/);
+    assert.deepEqual(re.payRent(u.id, id, { due_date: '2026-01-01', date: '2025-12-20' }), { ok: true });
   });
 
   test('undo deletes the payment and its income transaction', () => {
@@ -205,7 +209,7 @@ describe('payRent / undoRentPayment', () => {
 });
 
 describe('delete paths', () => {
-  test('deleting a property removes its units and payments but keeps the rent income transactions', () => {
+  test('deleting a property removes its units, payments and the rent income they recorded', () => {
     const u = newUser();
     const p = property(u.id);
     const id = unit(u.id, p, { contract_start: '2025-01-01' });
@@ -213,7 +217,19 @@ describe('delete paths', () => {
     assert.deepEqual(re.deleteProperty(u.id, p), { ok: true });
     assert.equal(unitRow(id), undefined);
     assert.deepEqual(paymentsOf(id), []);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM fin_transactions WHERE user_id = ?').get(u.id).n, 0);
+  });
+
+  test('deleting a unit removes its rent income too, and leaves other income alone', () => {
+    const u = newUser();
+    const p = property(u.id);
+    const a = unit(u.id, p, { contract_start: '2025-01-01' });
+    const b = unit(u.id, p, { label: 'ب', contract_start: '2025-01-01' });
+    re.payRent(u.id, a, { due_date: '2025-01-01', date: '2025-01-01' });
+    re.payRent(u.id, b, { due_date: '2025-01-01', date: '2025-01-01' });
+    assert.deepEqual(re.deleteUnit(u.id, a), { ok: true });
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM fin_transactions WHERE user_id = ?').get(u.id).n, 1);
+    assert.equal(re.deleteUnit(u.id, a).status, 404);
   });
 
   test('another user cannot delete a property, unit or payment', () => {
@@ -254,13 +270,15 @@ describe('bot helpers', () => {
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM re_properties WHERE user_id = ?').get(u.id).n, 1);
   });
 
-  test('CURRENT BEHAVIOUR: an ambiguous partial name creates a NEW property with that name', () => {
+  test('a name that matches more than one property is refused with the choices, nothing is created', () => {
     const u = newUser();
     property(u.id, 'عمارة النخيل');
     property(u.id, 'عمارة الورود');
     const r = re.botSaveUnit(u.id, { property: 'عمارة', label: 'شقة' });
-    assert.equal(r.property, 'عمارة');
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM re_properties WHERE user_id = ?').get(u.id).n, 3);
+    assert.equal(r.status, 409);
+    assert.match(r.error, /عمارة النخيل/);
+    assert.match(r.error, /عمارة الورود/);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM re_properties WHERE user_id = ?').get(u.id).n, 2);
   });
 
   test('botSaveUnit by property id does not create; missing property ref is 400; errors pass through', () => {
@@ -281,12 +299,12 @@ describe('bot helpers', () => {
     assert.deepEqual(re.botSaveUnit(newUser().id, { id, rent: 1 }), { error: 'الوحدة غير موجودة', status: 404 });
   });
 
-  test('botSaveProperty: duplicate names are 409 (also a unique partial match), update keeps unsent fields', () => {
+  test('botSaveProperty: only the same name is a duplicate (409), update keeps unsent fields', () => {
     const u = newUser();
     const created = re.botSaveProperty(u.id, { name: 'عمارة النخيل', city: 'الرياض' });
     assert.ok(created.id);
     assert.deepEqual(re.botSaveProperty(u.id, { name: 'عمارة النخيل' }), { error: 'فيه عقار بنفس الاسم', status: 409 });
-    assert.deepEqual(re.botSaveProperty(u.id, { name: 'النخيل' }), { error: 'فيه عقار بنفس الاسم', status: 409 }, 'a different, shorter name is treated as a duplicate');
+    assert.ok(re.botSaveProperty(u.id, { name: 'النخيل' }).id, 'a shorter, different name is another property');
     assert.deepEqual(re.botSaveProperty(u.id, { id: created.id, name: 'النخيل 2' }), { ok: true });
     const row = db.prepare('SELECT * FROM re_properties WHERE id = ?').get(created.id);
     assert.deepEqual([row.name, row.city], ['النخيل 2', 'الرياض']);

@@ -44,9 +44,10 @@ const paymentsOf = (userId) => {
   return map;
 };
 
-// كل الدفعات المستحقة من سنة لورا لين أيام لقدام، مع حالة كل وحدة
-export function rentDues(userId, { today = localDate(), back = 365, ahead = 60 } = {}) {
-  const from = new Date(Date.parse(`${today}T00:00:00Z`) - back * DAY).toISOString().slice(0, 10);
+// كل الدفعات المستحقة من بداية كل عقد (أو آخر back يوم لو انطلب) لين أيام لقدام، مع حالة كل وحدة.
+// ما فيه حد افتراضي لورا: إيجار ما انستلم من سنتين لازم يطلع متأخر، مو يختفي.
+export function rentDues(userId, { today = localDate(), back = null, ahead = 60 } = {}) {
+  const from = back === null ? '0000-01-01' : new Date(Date.parse(`${today}T00:00:00Z`) - back * DAY).toISOString().slice(0, 10);
   const to = new Date(Date.parse(`${today}T00:00:00Z`) + ahead * DAY).toISOString().slice(0, 10);
   const paid = paymentsOf(userId);
   const dues = [];
@@ -115,11 +116,23 @@ export function saveProperty(userId, body, id = null) {
   return { id: Number(db.prepare('INSERT INTO re_properties (user_id, name, city) VALUES (?, ?, ?)').run(userId, name, city).lastInsertRowid) };
 }
 
+// دخل الإيجار اللي انسجل من دفعات هالوحدات. الحذف هنا لتصحيح إدخال غلط، فيروح دخله معه مثل التراجع عن دفعة
+function deleteRentIncome(userId, unitIds) {
+  const payments = db.prepare('SELECT transaction_id FROM re_payments WHERE unit_id = ? AND user_id = ? AND transaction_id IS NOT NULL');
+  const remove = db.prepare('DELETE FROM fin_transactions WHERE id = ? AND user_id = ?');
+  for (const unitId of unitIds) for (const p of payments.all(unitId, userId)) remove.run(p.transaction_id, userId);
+}
+
 export function deleteProperty(userId, id) {
-  db.prepare('DELETE FROM re_payments WHERE unit_id IN (SELECT id FROM re_units WHERE property_id = ? AND user_id = ?)').run(id, userId);
-  db.prepare('DELETE FROM re_units WHERE property_id = ? AND user_id = ?').run(id, userId);
-  const info = db.prepare('DELETE FROM re_properties WHERE id = ? AND user_id = ?').run(id, userId);
-  return info.changes ? { ok: true } : { error: 'غير موجود', status: 404 };
+  if (!db.prepare('SELECT 1 FROM re_properties WHERE id = ? AND user_id = ?').get(id, userId)) return { error: 'غير موجود', status: 404 };
+  db.transaction(() => {
+    const units = db.prepare('SELECT id FROM re_units WHERE property_id = ? AND user_id = ?').all(id, userId).map((u) => u.id);
+    deleteRentIncome(userId, units);
+    db.prepare('DELETE FROM re_payments WHERE unit_id IN (SELECT id FROM re_units WHERE property_id = ? AND user_id = ?)').run(id, userId);
+    db.prepare('DELETE FROM re_units WHERE property_id = ? AND user_id = ?').run(id, userId);
+    db.prepare('DELETE FROM re_properties WHERE id = ? AND user_id = ?').run(id, userId);
+  })();
+  return { ok: true };
 }
 
 function readUnit(body) {
@@ -163,9 +176,13 @@ function markPastPaid(userId, unit) {
 }
 
 export function deleteUnit(userId, id) {
-  db.prepare('DELETE FROM re_payments WHERE unit_id = ? AND user_id = ?').run(id, userId);
-  const info = db.prepare('DELETE FROM re_units WHERE id = ? AND user_id = ?').run(id, userId);
-  return info.changes ? { ok: true } : { error: 'غير موجود', status: 404 };
+  if (!db.prepare('SELECT 1 FROM re_units WHERE id = ? AND user_id = ?').get(id, userId)) return { error: 'غير موجود', status: 404 };
+  db.transaction(() => {
+    deleteRentIncome(userId, [id]);
+    db.prepare('DELETE FROM re_payments WHERE unit_id = ? AND user_id = ?').run(id, userId);
+    db.prepare('DELETE FROM re_units WHERE id = ? AND user_id = ?').run(id, userId);
+  })();
+  return { ok: true };
 }
 
 // استلام دفعة: تنسجل على موعدها، ومعها دخل في المالية
@@ -178,6 +195,11 @@ export function payRent(userId, unitId, { due_date: due, amount, date } = {}) {
   const paidAt = isDate(date) ? date : localDate();
   const value = amount === undefined || amount === null || amount === '' ? unit.rent : toAmount(amount);
   if (!value) return { error: 'المبلغ غير صالح', status: 400 };
+  // الدفعة تنسجل على موعد من مواعيد الوحدة، عشان المتأخر يختفي فعلاً لما ينستلم
+  if (!dueDates(unit, due, due).length) {
+    const near = dueDates(unit, addMonths(due, -unit.period_months), addMonths(due, unit.period_months));
+    return { error: `${due} مو من مواعيد دفع هالوحدة${near.length ? `، أقرب مواعيدها: ${near.join('، ')}` : ''}`, status: 400 };
+  }
   if (db.prepare('SELECT 1 FROM re_payments WHERE unit_id = ? AND due_date = ?').get(unit.id, due)) {
     return { error: 'هالدفعة مسجلة من قبل', status: 409 };
   }
@@ -204,17 +226,21 @@ export function undoRentPayment(userId, paymentId) {
 }
 
 /* ── بوت الواتساب ── */
-// يلقى العقار برقمه أو باسمه، ولو ما لقاه بالاسم ينشئه
-function findProperty(userId, ref, create = false) {
-  if (ref === undefined || ref === null || ref === '') return null;
-  if (/^\d+$/.test(String(ref))) return db.prepare('SELECT * FROM re_properties WHERE id = ? AND user_id = ?').get(Number(ref), userId) || null;
+// يلقى العقار برقمه أو باسمه: الاسم المطابق أول، وإلا اللي يحتويه لو هو واحد بس.
+// يرجع { property } أو { ambiguous: [أسماء] } لو الاسم يطابق أكثر من عقار، أو {} لو ما لقى شي.
+function matchProperty(userId, ref) {
+  if (ref === undefined || ref === null || ref === '') return {};
+  if (/^\d+$/.test(String(ref))) return { property: db.prepare('SELECT * FROM re_properties WHERE id = ? AND user_id = ?').get(Number(ref), userId) };
   const name = text(ref, 80);
-  const found = db.prepare('SELECT * FROM re_properties WHERE user_id = ? AND lower(trim(name)) = lower(?)').get(userId, name)
-    || db.prepare("SELECT * FROM re_properties WHERE user_id = ? AND name LIKE '%' || ? || '%'").all(userId, name).find((_, i, all) => all.length === 1);
-  if (found || !create) return found || null;
-  const made = saveProperty(userId, { name });
-  return made.error ? null : db.prepare('SELECT * FROM re_properties WHERE id = ?').get(made.id);
+  const exact = db.prepare('SELECT * FROM re_properties WHERE user_id = ? AND lower(trim(name)) = lower(?)').get(userId, name);
+  if (exact) return { property: exact, exact: true };
+  const partial = db.prepare("SELECT * FROM re_properties WHERE user_id = ? AND name LIKE '%' || ? || '%'").all(userId, name);
+  if (partial.length === 1) return { property: partial[0] };
+  if (partial.length > 1) return { ambiguous: partial.map((p) => p.name) };
+  return {};
 }
+
+const findProperty = (userId, ref) => matchProperty(userId, ref).property || null;
 
 // حالة العقارات مختصرة وبأرقامها عشان البوت يعدّل عليها
 export function botOverview(userId) {
@@ -241,7 +267,8 @@ export function botSaveProperty(userId, body) {
     if (!current) return { error: 'العقار غير موجود', status: 404 };
     return saveProperty(userId, { name: body.name ?? current.name, city: body.city ?? current.city }, current.id);
   }
-  if (findProperty(userId, body?.name)) return { error: 'فيه عقار بنفس الاسم', status: 409 };
+  // بس الاسم المطابق يعتبر مكرر: «النخيل» جنب «عمارة النخيل» عقار ثاني
+  if (matchProperty(userId, body?.name).exact) return { error: 'فيه عقار بنفس الاسم', status: 409 };
   return saveProperty(userId, body);
 }
 
@@ -255,7 +282,14 @@ export function botSaveUnit(userId, body = {}) {
     const merged = Object.fromEntries(UNIT_FIELDS.map((k) => [k, body[k] !== undefined ? body[k] : current[k]]));
     return saveUnit(userId, merged, current.id);
   }
-  const property = findProperty(userId, body.property, true);
+  const match = matchProperty(userId, body.property);
+  if (match.ambiguous) return { error: `فيه أكثر من عقار بهالاسم: ${match.ambiguous.join('، ')}. حدد أي واحد.`, status: 409 };
+  let property = match.property;
+  // اسم جديد (مو رقم) ينشئ العقار
+  if (!property && body.property && !/^\d+$/.test(String(body.property))) {
+    const made = saveProperty(userId, { name: body.property });
+    property = made.error ? null : db.prepare('SELECT * FROM re_properties WHERE id = ?').get(made.id);
+  }
   if (!property) return { error: 'حدد العقار باسمه', status: 400 };
   const made = saveUnit(userId, { ...body, property_id: property.id });
   return made.error ? made : { ...made, property: property.name };
