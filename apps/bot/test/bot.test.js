@@ -608,7 +608,6 @@ test('a Claude failure in a group is said once, without details', async () => {
 
 const use = (args, name, input = {}) => args.tools.find((tool) => tool.name === name).run(input);
 const lastText = (args) => args.history.at(-1).content.replace(/^[^:]*:\s*/, '');
-const asks = (text, ...words) => words.some((word) => text.includes(word));
 
 const adminHarness = (extra = {}, converse = async () => 'جواب') => harness({ config: { adminNumber: PERSON, ...extra }, converse });
 
@@ -799,7 +798,7 @@ test('messages during a turn wait for the next one, and the running turn is kept
   let release;
   const h = harness({
     config: { adminNumber: PERSON },
-    converse: async (args) => {
+    converse: async () => {
       if (h.turns.length === 1) await new Promise((resolve) => { release = resolve; });
       return `رد ${h.turns.length}`;
     },

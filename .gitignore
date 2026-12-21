@@ -24,3 +24,6 @@ apps/bot/owner-notes.md
 *.aab
 google-services.json
 *service-account*.json
+
+# API runtime data: databases, per-user bot folders
+apps/api/data/

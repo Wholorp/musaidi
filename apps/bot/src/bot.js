@@ -3,10 +3,12 @@ import { defaultFeatures } from './features.js';
 import { createReminders } from './reminders.js';
 import { formatTaskProposal } from './tasks.js';
 import { TOOLS } from './tools.js';
+import { controlTools } from './plugins/control.js';
+import { financeTools } from './plugins/finance.js';
+import { realEstateTools } from './plugins/realestate.js';
 import {
   addressesClaude,
   cleanReply,
-  dayKey,
   hasEmoji,
   hourIn,
   isQuietHour,
@@ -650,146 +652,6 @@ export function createBot({ config, store, wa, generate, converse, findMessage, 
 
   // Every finance call goes to the tasks site. A refused call returns the site's reason,
   // so Claude can tell the owner what was wrong instead of claiming it saved.
-  function controlTools(historyKey, actor) {
-    const today = () => dayKey(config.timeZone);
-    const money = (n) => `${Number(n).toLocaleString('en-US')} ريال`;
-    const act = async (action, body, done) => {
-      try {
-        const summary = done(await control(action, body));
-        store.recordAction(historyKey, summary);
-        log.message({ number: actor, incoming: summary, reason: 'control_saved' });
-        return `${summary}.`;
-      } catch (err) {
-        log.system('control_error', err.message);
-        return err.userMessage ? `رفض الموقع: ${err.userMessage}` : 'تعذر الوصول لموقع المهام.';
-      }
-    };
-    const STATUS = { completed: 'خلصت', in_progress: 'قيد التنفيذ', pending: 'بانتظار' };
-    return {
-      task_update: (input) =>
-        act('task_update', input, (r) => (input.changes?.status ? `${r.title}: ${STATUS[input.changes.status]}` : `عدلت مهمة ${r.title}`)),
-      task_remove: ({ mode, ...ref }) =>
-        act(mode === 'delete' ? 'task_delete' : 'task_archive', ref, (r) => `${mode === 'delete' ? 'حذفت' : 'أرشفت'} مهمة ${r.title}`),
-      transaction_fix: (input) => act('transaction_update', input, (r) => `صححت ${r.title} إلى ${money(r.amount)}`),
-      transaction_delete: (input) => act('transaction_delete', input, (r) => `حذفت العملية ${r.title}`),
-      plan_add: (input) => act('plan_add', input, (r) => `أضفت للخطة ${r.title} ${money(r.amount)}`),
-      plan_stop: (input) => act('plan_stop', input, (r) => `أوقفت بند ${r.title} من هذا الشهر`),
-      plan_update: (input) => act('plan_update', input, (r) => `عدلت بند ${r.title}: ${money(r.amount)}`),
-      plan_delete: (input) => act('plan_delete', input, (r) => `حذفت بند ${r.title} من الخطة`),
-      budget_set: (input) => act('budget_set', input, (r) => (r.amount ? `ميزانية ${r.category}: ${money(r.amount)} بالشهر` : `ألغيت ميزانية ${r.category}`)),
-      goal_add: (input) => act('goal_add', input, (r) => `أضفت هدف ادخار ${r.title}`),
-      goal_move: ({ title, amount, date }) =>
-        act('goal_move', { title, amount, date: date || today() }, (r) => `${amount > 0 ? 'أضفت' : 'سحبت'} ${money(Math.abs(amount))} ${amount > 0 ? 'لـ' : 'من '}${r.title}، الرصيد ${money(r.saved)}`),
-    };
-  }
-
-  function financeTools(historyKey, actor) {
-    const today = () => dayKey(config.timeZone);
-    const money = (n) => `${Number(n).toLocaleString('en-US')} ريال`;
-    const act = async (call, done) => {
-      try {
-        const result = await call();
-        const summary = done(result);
-        store.recordAction(historyKey, summary);
-        log.message({ number: actor, incoming: summary, reason: 'finance_saved' });
-        return `${summary}.`;
-      } catch (err) {
-        log.system('finance_error', err.message);
-        return err.userMessage ? `رفض الموقع: ${err.userMessage}` : 'تعذر الوصول لموقع المالية.';
-      }
-    };
-
-    return {
-      finance_status: async ({ month } = {}) => {
-        try {
-          return JSON.stringify(await finance.status(month || today().slice(0, 7)));
-        } catch (err) {
-          log.system('finance_error', err.message);
-          return 'تعذر الوصول لموقع المالية.';
-        }
-      },
-      finance_record: ({ kind, amount, title = '', category = null, date, account }) =>
-        act(
-          () => finance.record({ kind, amount, title, category, date: date || today(), ...(account && { account }) }),
-          (r) => `سجلت ${kind === 'income' ? 'دخل' : 'مصروف'} ${money(amount)}${title ? ` (${title})` : ''}${r?.account ? ` على ${r.account}` : ''}`,
-        ),
-      account_balance: ({ account, balance }) =>
-        act(() => finance.setBalance(account, balance), (r) => `رصيد ${r.name} صار ${money(r.balance)}`),
-      account_transfer: ({ from, to, amount, date }) =>
-        act(() => finance.transfer({ from, to, amount, date: date || today() }), (r) => `حولت ${money(r.amount)} من ${r.from} إلى ${r.to}`),
-      finance_forecast: async ({ months } = {}) => {
-        try {
-          return JSON.stringify(await finance.forecast(months || 6));
-        } catch (err) {
-          log.system('finance_error', err.message);
-          return 'تعذر الوصول لموقع المالية.';
-        }
-      },
-      plan_done: ({ id, amount, month }) =>
-        act(
-          () => finance.completePlan({ id, amount, month: month || today().slice(0, 7), date: today() }),
-          () => `سجلت بند الخطة رقم ${id} لشهر ${month || today().slice(0, 7)}`,
-        ),
-      debt_add: ({ person, direction, amount, dueDate, installmentAmount, installmentDay, note }) =>
-        act(
-          () => finance.addDebt({
-            person, direction, amount, date: today(), due_date: dueDate || null, note,
-            ...(installmentAmount && { installment_amount: installmentAmount, installment_day: installmentDay ?? null, installment_start: today().slice(0, 7) }),
-          }),
-          () => (direction === 'lent' ? `سجلت إن ${person} عليه لك ${money(amount)}` : `سجلت إن عليك لـ${person} ${money(amount)}`)
-            + (installmentAmount ? `، بقسط ${money(installmentAmount)} شهرياً${installmentDay ? ` يوم ${installmentDay}` : ''}` : '')
-            + (dueDate ? `، موعدها ${dueDate}` : ''),
-        ),
-      debt_payment: ({ id, amount }) =>
-        act(
-          () => finance.payDebt({ id, amount, date: today() }),
-          (result) => `سجلت سداد السلفة رقم ${id}، والباقي ${money(result.remaining)}`,
-        ),
-    };
-  }
-
-  function realEstateTools(historyKey, actor) {
-    const money = (n) => `${Number(n).toLocaleString('en-US')} ريال`;
-    const act = async (call, done) => {
-      try {
-        const summary = done(await call());
-        store.recordAction(historyKey, summary);
-        log.message({ number: actor, incoming: summary, reason: 'realestate_saved' });
-        return `${summary}.`;
-      } catch (err) {
-        log.system('realestate_error', err.message);
-        return err.userMessage ? `رفض الموقع: ${err.userMessage}` : 'تعذر الوصول لقسم العقارات.';
-      }
-    };
-    const KINDS = { property: 'العقار', unit: 'الوحدة', payment: 'استلام الدفعة' };
-    return {
-      realestate_status: async () => {
-        try {
-          return JSON.stringify(await finance.realEstate());
-        } catch (err) {
-          log.system('realestate_error', err.message);
-          return 'تعذر الوصول لقسم العقارات.';
-        }
-      },
-      property_save: ({ id, name, city }) =>
-        act(() => finance.saveProperty({ id, name, city }), () => (id ? `عدلت العقار رقم ${id}` : `أضفت عقار ${name}`)),
-      unit_save: (unit) =>
-        act(
-          () => finance.saveUnit(unit),
-          (r) => (unit.id
-            ? `عدلت الوحدة رقم ${unit.id}`
-            : `أضفت ${unit.label} في ${r.property ?? unit.property}${unit.tenant_name ? ` للمستأجر ${unit.tenant_name}` : ''}${unit.rent ? ` بإيجار ${money(unit.rent)}` : ''}`),
-        ),
-      rent_paid: ({ unit_id, due_date, amount, date }) =>
-        act(
-          () => finance.payRent({ unit_id, due_date, amount, date: date || dayKey(config.timeZone) }),
-          (r) => `سجلت استلام إيجار الوحدة رقم ${unit_id} عن دفعة ${r.due_date ?? due_date}، وانضاف دخل في المالية`,
-        ),
-      realestate_delete: ({ kind, id }) =>
-        act(() => finance.deleteRealEstate({ kind, id }), () => `حذفت ${KINDS[kind] ?? kind} رقم ${id}`),
-    };
-  }
-
   // The tools this person may use here. Whatever is not listed cannot be called at all.
   function claudeTools({ chatId, historyKey, chat, actor }) {
     const isOwner = actor === config.adminNumber || actor === config.ownerNumber;
@@ -823,9 +685,11 @@ export function createBot({ config, store, wa, generate, converse, findMessage, 
       if (notes.list) handlers.note_list = async () => JSON.stringify(await notes.list());
       handlers.note_delete = ({ id }) => deleteNote(id, historyKey);
     }
-    if (finance && inAdminChat) Object.assign(handlers, financeTools(historyKey, actor));
-    if (finance && config.realEstate && inAdminChat) Object.assign(handlers, realEstateTools(historyKey, actor));
-    if (control && inAdminChat) Object.assign(handlers, controlTools(historyKey, actor));
+    // Site plugins (src/plugins): each adds its tools only when its client is configured.
+    const ctx = { config, store, log, historyKey, actor };
+    if (finance && inAdminChat) Object.assign(handlers, financeTools({ ...ctx, finance }));
+    if (finance && config.realEstate && inAdminChat) Object.assign(handlers, realEstateTools({ ...ctx, finance }));
+    if (control && inAdminChat) Object.assign(handlers, controlTools({ ...ctx, control }));
     if (inAdminChat) {
       Object.assign(handlers, {
         proposal_action: ({ id, action }) => taskCommand(`${PROPOSAL_VERBS[action]} ${id}`),

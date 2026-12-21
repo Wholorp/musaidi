@@ -88,6 +88,8 @@ export function needsHandoff(text) {
   return HANDOFF_PATTERNS.some((pattern) => pattern.test(normalized));
 }
 
+// The variation selector and zero-width joiner are meant to match on their own.
+// eslint-disable-next-line no-misleading-character-class
 const EMOJI = /[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}️‍]/gu;
 const LINK = /https?:\/\/|www\.|wa\.me|\b[\w-]+\.(?:com|net|org|io|co|sa|me|ly|gg|app|dev|ai|info)\b/i;
 const MONEY = /[$€£٪%]|ريال|ر\.س|دولار|درهم|دينار|جنيه|\b(?:sar|usd|aed)\b/i;

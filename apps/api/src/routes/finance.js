@@ -5,10 +5,13 @@ import { requireAuth } from '../middleware/auth.js';
 import { aiLimit } from '../middleware/rateLimits.js';
 import {
   isMonth, isDate, toAmount, monthSummary, debtsFor, goalsFor, dueOn,
-  completePlanItem, undoPlanItem, stopPlanItem, setInstallment, addTransaction, addDebt, addDebtPayment, syncDebtClosed, forecast, previousMonth
+  completePlanItem, undoPlanItem, stopPlanItem, setInstallment, addTransaction, addDebt, addDebtPayment, syncDebtClosed, forecast,
+  updateTransaction, addPlanItem, updatePlanItem, setBudget, addGoal, moveGoal,
 } from '../utils/finance.js';
 import { listAccounts, availableBalance, addAccount, updateAccount, setBalance, findAccount, addTransfer, transfersFor, deleteTransfer } from '../utils/accounts.js';
 import { parseBankMessage } from '../utils/claude.js';
+import { userBotKey } from '../utils/botManager.js';
+import { findUser } from '../utils/profile.js';
 import { localDate, localMonth } from '../utils/time.js';
 import {
   realEstateOverview, saveProperty, deleteProperty, saveUnit, deleteUnit, payRent, undoRentPayment,
@@ -16,7 +19,6 @@ import {
 } from '../utils/realestate.js';
 
 const router = Router();
-const KINDS = ['income', 'expense', 'saving'];
 const text = (v, max) => String(v ?? '').trim().slice(0, max);
 const send = (res, result, okStatus = 200) =>
   result.error ? res.status(result.status).json({ error: result.error }) : res.status(okStatus).json(result);
@@ -107,7 +109,7 @@ router.get('/forecast', (req, res) => res.json(forecast(req.user.id, Math.min(12
 router.post('/parse-sms', aiLimit, async (req, res) => {
   const message = String(req.body?.text || '').trim();
   if (!message) return res.status(400).json({ error: 'الرسالة فاضية' });
-  const parsed = await parseBankMessage(message);
+  const parsed = await parseBankMessage(message, undefined, process.env.ANTHROPIC_API_KEY || userBotKey(findUser(req.user.id)));
   if (!parsed.amount) return res.status(422).json({ error: 'ما لقيت مبلغ في الرسالة' });
   const account = parsed.last4 ? findAccount(req.user.id, parsed.last4) : null;
   res.json({ ...parsed, account_id: account?.id ?? null, account_name: account?.name ?? null });
@@ -124,15 +126,8 @@ router.post('/transactions', (req, res) => send(res, addTransaction(req.user.id,
 router.put('/transactions/:id', (req, res) => {
   const t = db.prepare('SELECT * FROM fin_transactions WHERE id = ? AND user_id = ?').get(Number(req.params.id), req.user.id);
   if (!t) return res.status(404).json({ error: 'غير موجود' });
-  const b = req.body || {};
-  const amount = 'amount' in b ? toAmount(b.amount) : t.amount;
-  const date = 'date' in b ? b.date : t.date;
-  const title = 'title' in b ? text(b.title, 120) : t.title;
-  if (amount === null || !isDate(date) || !title) return res.status(400).json({ error: 'بيانات غير صالحة' });
-  const category = 'category' in b ? (text(b.category, 40) || null) : t.category;
-  // نوع العملية ينعدل بس لو ما هي مربوطة ببند في الخطة
-  const kind = 'kind' in b && !t.recurring_id && ['income', 'expense'].includes(b.kind) ? b.kind : t.kind;
-  db.prepare('UPDATE fin_transactions SET kind = ?, amount = ?, date = ?, title = ?, category = ? WHERE id = ?').run(kind, amount, date, title, category, t.id);
+  const result = updateTransaction(t, req.body || {});
+  if (result.error) return res.status(result.status).json({ error: result.error });
   res.json({ ok: true });
 });
 
@@ -143,26 +138,6 @@ router.delete('/transactions/:id', (req, res) => {
 });
 
 /* ── الخطة: الدخل والالتزامات والادخار الثابت ── */
-function readPlanItem(body, existing = {}) {
-  const b = { ...existing, ...body };
-  const kind = b.kind;
-  const amount = toAmount(b.amount);
-  const title = text(b.title, 120);
-  const day = b.day === null || b.day === '' || b.day === undefined ? null : Number(b.day);
-  const once = b.once_date || null;
-  if (!KINDS.includes(kind) || !title || amount === null) return { error: 'بيانات غير صالحة' };
-  if (day !== null && !(Number.isInteger(day) && day >= 1 && day <= 31)) return { error: 'اليوم بين 1 و31' };
-  if (once && !isDate(once)) return { error: 'التاريخ غير صالح' };
-  return {
-    kind, amount, title, once_date: once, day: once ? null : day,
-    category: kind === 'saving' ? null : (text(b.category, 40) || null),
-    goal_id: kind === 'saving' && b.goal_id ? Number(b.goal_id) : null,
-    // دخل آخر الشهر الذي يُحسب في ميزانية الشهر الجاي
-    next_month: kind === 'income' && b.next_month ? 1 : 0
-  };
-}
-
-const ownsGoal = (userId, goalId) => !goalId || db.prepare('SELECT 1 FROM fin_goals WHERE id = ? AND user_id = ?').get(goalId, userId);
 
 router.get('/plan', (req, res) => {
   res.json(db.prepare(`
@@ -173,29 +148,16 @@ router.get('/plan', (req, res) => {
 });
 
 router.post('/plan', (req, res) => {
-  const item = readPlanItem(req.body);
-  if (item.error) return res.status(400).json(item);
-  if (!ownsGoal(req.user.id, item.goal_id)) return res.status(400).json({ error: 'الهدف غير موجود' });
-  const chosen = isMonth(req.body?.start_month) ? req.body.start_month : localMonth();
-  // دخل آخر الشهر يُصرف على الشهر اللي بعده، فاللي نزل الشهر الماضي هو دخل هالشهر.
-  // نبدأه من الشهر الماضي عشان أول شهر ما يطلع بدون دخل.
-  const start = item.next_month && !item.once_date ? previousMonth(chosen) : chosen;
-  db.prepare(`
-    INSERT INTO fin_recurring (user_id, kind, title, amount, category, day, once_date, goal_id, start_month, next_month)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(req.user.id, item.kind, item.title, item.amount, item.category, item.day, item.once_date, item.goal_id, start, item.next_month);
+  const result = addPlanItem(req.user.id, req.body || {});
+  if (result.error) return res.status(result.status).json({ error: result.error });
   res.status(201).json({ ok: true });
 });
 
 router.put('/plan/:id', (req, res) => {
   const existing = db.prepare('SELECT * FROM fin_recurring WHERE id = ? AND user_id = ?').get(Number(req.params.id), req.user.id);
   if (!existing) return res.status(404).json({ error: 'غير موجود' });
-  const item = readPlanItem(req.body, existing);
-  if (item.error) return res.status(400).json(item);
-  if (!ownsGoal(req.user.id, item.goal_id)) return res.status(400).json({ error: 'الهدف غير موجود' });
-  db.prepare(`
-    UPDATE fin_recurring SET kind = ?, title = ?, amount = ?, category = ?, day = ?, once_date = ?, goal_id = ?, next_month = ? WHERE id = ?
-  `).run(item.kind, item.title, item.amount, item.category, item.day, item.once_date, item.goal_id, item.next_month, existing.id);
+  const result = updatePlanItem(req.user.id, existing, req.body || {});
+  if (result.error) return res.status(result.status).json({ error: result.error });
   res.json({ ok: true });
 });
 
@@ -216,14 +178,8 @@ router.delete('/plan/:id/done', (req, res) => {
 
 /* ── الميزانيات ── */
 router.put('/budgets', (req, res) => {
-  const category = text(req.body?.category, 40);
-  if (!category) return res.status(400).json({ error: 'الفئة مطلوبة' });
-  const amount = toAmount(req.body?.amount);
-  if (amount === null) db.prepare('DELETE FROM fin_budgets WHERE user_id = ? AND category = ?').run(req.user.id, category);
-  else db.prepare(`
-    INSERT INTO fin_budgets (user_id, category, amount) VALUES (?, ?, ?)
-    ON CONFLICT(user_id, category) DO UPDATE SET amount = excluded.amount
-  `).run(req.user.id, category, amount);
+  const result = setBudget(req.user.id, req.body?.category, req.body?.amount);
+  if (result.error) return res.status(result.status).json({ error: result.error });
   res.json({ ok: true });
 });
 
@@ -279,12 +235,9 @@ router.delete('/realestate/payments/:id', (req, res) => send(res, undoRentPaymen
 router.get('/goals', (req, res) => res.json(goalsFor(req.user.id)));
 
 router.post('/goals', (req, res) => {
-  const title = text(req.body?.title, 120);
-  const target = req.body?.target ? toAmount(req.body.target) : null;
-  const targetDate = req.body?.target_date || null;
-  if (!title || (req.body?.target && target === null) || (targetDate && !isDate(targetDate))) return res.status(400).json({ error: 'بيانات غير صالحة' });
-  const info = db.prepare('INSERT INTO fin_goals (user_id, title, target, target_date) VALUES (?, ?, ?, ?)').run(req.user.id, title, target, targetDate);
-  res.status(201).json({ id: Number(info.lastInsertRowid) });
+  const result = addGoal(req.user.id, req.body || {});
+  if (result.error) return res.status(result.status).json({ error: result.error });
+  res.status(201).json({ id: result.id });
 });
 
 router.put('/goals/:id', (req, res) => {
@@ -309,10 +262,8 @@ router.delete('/goals/:id', (req, res) => {
 router.post('/goals/:id/moves', (req, res) => {
   const goal = goalsFor(req.user.id).find((g) => g.id === Number(req.params.id));
   if (!goal) return res.status(404).json({ error: 'غير موجود' });
-  const raw = Number(req.body?.amount);
-  if (!Number.isFinite(raw) || raw === 0 || !isDate(req.body?.date)) return res.status(400).json({ error: 'بيانات غير صالحة' });
-  if (raw < 0 && -raw > goal.saved + 0.001) return res.status(400).json({ error: `الرصيد ${goal.saved} فقط` });
-  db.prepare('INSERT INTO fin_goal_moves (goal_id, amount, date) VALUES (?, ?, ?)').run(goal.id, Math.round(raw * 100) / 100, req.body.date);
+  const result = moveGoal(goal, req.body?.amount, req.body?.date);
+  if (result.error) return res.status(result.status).json({ error: result.error });
   res.status(201).json({ ok: true });
 });
 

@@ -27,7 +27,7 @@ function recentActivity(logDir) {
 }
 
 // JSON requests on the control socket, for the bot page on the tasks site.
-export function createPanel({ config, features = null, store, isConnected, command, logDir, personaPath }) {
+export function createPanel({ config, features = null, store, isConnected, command, logDir, personaPath, pairing = () => ({ code: null, at: null }) }) {
   function status() {
     const stats = store.stats();
     const persona = readPersona(personaPath);
@@ -45,6 +45,9 @@ export function createPanel({ config, features = null, store, isConnected, comma
 
   async function handle(request) {
     switch (request?.op) {
+      // صفحة التفعيل في الموقع: هل انربط الواتساب، وإلا وش رمز الربط الحالي
+      case 'pairing':
+        return { ok: true, connected: isConnected(), ...pairing() };
       case 'status':
         return { ok: true, status: status() };
       case 'activity':

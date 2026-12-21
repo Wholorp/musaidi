@@ -81,3 +81,17 @@ test('features can be read and changed from the app', async () => {
   assert.equal(features.speed, 'slow');
   assert.equal((await panel.handle({ op: 'features_get' })).features.speed, 'slow');
 });
+
+test('pairing tells the website whether WhatsApp is linked and the current code', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'panel-pair-'));
+  const store = createStore(join(dir, 'data'), { timeZone: 'Asia/Riyadh', maxPerDay: 60, maxPerHour: 12, historyLimit: 20, claudeHistoryLimit: 100, maxNotes: 3 });
+  let linked = false;
+  const panel = createPanel({
+    config: { timeZone: 'Asia/Riyadh' }, store, isConnected: () => linked, command: async () => '',
+    logDir: dir, personaPath: join(dir, 'persona.md'),
+    pairing: () => (linked ? { code: null, at: null } : { code: 'AB12CD34', at: '2026-12-21T10:00:00.000Z' }),
+  });
+  assert.deepEqual(await panel.handle({ op: 'pairing' }), { ok: true, connected: false, code: 'AB12CD34', at: '2026-12-21T10:00:00.000Z' });
+  linked = true;
+  assert.deepEqual(await panel.handle({ op: 'pairing' }), { ok: true, connected: true, code: null, at: null });
+});

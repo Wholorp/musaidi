@@ -241,6 +241,7 @@ export function createGenerator({ apiKey, model, effort, brainModel = model, bra
       { type: 'text', text: rulesWithNotes(), cache_control: { type: 'ephemeral' } },
       { type: 'text', text: `التاريخ والوقت الآن: ${dateFormat.format(new Date())}\n\n<الحالة>\n${state}\n</الحالة>` },
     ];
+    // eslint-disable-next-line no-unused-vars -- drop the fields only this side reads
     const definitions = tools.map(({ run, guarded, untrusted, ...definition }) => definition);
     // A document someone else sent is outside text, like a web page.
     let tainted = Boolean(document && file.untrusted);
